@@ -33,6 +33,26 @@ export function isClaudeProcess(entry: { name?: string | undefined; argv0?: stri
   return /^\d+\.\d+\.\d+$/.test(entry.name ?? "") && entry.argv0 === "Claude" && entry.argv?.[0] === "Claude";
 }
 
+/** Some Linux procfs implementations list worker threads as foreground processes with
+ * the same argv as Claude. Require the kernel's leader in Herdr's list and every other
+ * candidate in its task directory. Missing evidence leaves the choice ambiguous. */
+export async function foregroundClaudes<T extends { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }>(
+  processes: readonly T[], platform: string = process.platform,
+): Promise<T[]> {
+  const matches = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  if (platform !== "linux" || matches.length < 2 || process.env["OVIS_HC_MACHINE"]) return matches;
+  try {
+    if (!matches.every(entry => Number.isSafeInteger(entry.pid) && entry.pid > 0)) return matches;
+    const status = await readFile(`/proc/${matches[0]!.pid}/status`, "utf8");
+    const group = /^Tgid:\s+(\d+)$/m.exec(status)?.[1];
+    const leader = matches.find(entry => String(entry.pid) === group);
+    if (!leader || matches.filter(entry => entry.pid === leader.pid).length !== 1) return matches;
+    const tasks = new Set(await readdir(`/proc/${leader.pid}/task`));
+    if (matches.every(entry => tasks.has(String(entry.pid)))) return [leader];
+  } catch { /* A task may have exited during discovery. */ }
+  return matches;
+}
+
 const PROJECT_DIR_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 
@@ -710,7 +730,7 @@ export async function claudeForegroundSession(
   home = userHome(),
   capture?: RecordGuard,
 ): Promise<string | null> {
-  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  const claude = await foregroundClaudes(processes);
   if (claude.length !== 1) return null;
   const only = claude[0]!;
   try {

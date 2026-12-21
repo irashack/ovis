@@ -511,6 +511,16 @@ it.skipIf(!NATIVE)("keeps the existing Herdr hook path when no native PID record
   expect(response.turns.at(-1)?.parts[0]).toMatchObject({ text: `Answer ${FIRST}` });
 });
 
+it.skipIf(!NATIVE)("keeps a reported Claude session out of another profile with the same session ID", async () => {
+  const other = crypto.randomUUID();
+  transcript(other);
+  const custom = await pane(other, join(root, "empty-profile"));
+  await herdrRpc("pane.report_agent_session", {
+    pane_id: custom.pane, source: "herdr:claude", agent: "claude", seq: 1, agent_session_id: other,
+  });
+  expect(await read(custom.pane)).toMatchObject({ source: "claude-transcript", turns: [], history_id: `unwritten:${other}` });
+});
+
 it.skipIf(!NATIVE)("uses each process's config dir before the server's store, with and without a hook", async () => {
   const ownStore = join(root, "environment with spaces", ".claude");
   const serverStore = join(root, "server-store");

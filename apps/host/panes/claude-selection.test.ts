@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -74,6 +74,37 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     write(original, original, entrypoint);
     select(next);
     await expect(claudeTranscriptPath(pane, [root])).rejects.toMatchObject({ name: "ConversationNotStarted", sessionId: next });
+  });
+
+  it("reads and sends to the resumed Claude when Herdr lists its Linux worker threads first", async () => {
+    const child = Bun.spawn([Bun.which("node")!, "-e", "console.log('ready'); setInterval(() => {}, 1000)"], {
+      env: { CLAUDE_CONFIG_DIR: root }, stdout: "pipe",
+    });
+    try {
+      await child.stdout.getReader().read();
+      const threads = readdirSync(`/proc/${child.pid}/task`).map(Number).filter(pid => pid !== child.pid);
+      expect(threads.length).toBeGreaterThan(1);
+      const row = (pid: number) => ({ pid, name: pid === child.pid ? "claude" : "worker", argv: ["claude", "--resume", next] });
+      const info = { pane_id: pane, foreground_processes: [...threads, child.pid].map(row) };
+      spyOn(herdr, "paneProcessInfo").mockResolvedValue(info);
+      select(next, child.pid);
+      write(next);
+      expect(await claudeTranscriptPath(pane, [root])).toBe(path(next));
+      expect(await foregroundChoice(pane)).toMatchObject({ pid: child.pid, value: next });
+      const queue = claudeQueue(pane, Promise.resolve());
+      await queue.submit();
+      expect(await queue.drain()).toEqual(["paste", "Enter"]);
+
+      // Identical argv cannot establish ownership without the leader or across processes.
+      for (const ids of [threads, [child.pid, front.pid], [child.pid, 2147483647]]) {
+        info.foreground_processes = ids.map(row);
+        expect(await foregroundChoice(pane)).toBeNull();
+        await expect(claudeTranscriptPath(pane, [root])).rejects.toMatchObject({ name: "ConversationUnavailable" });
+      }
+    } finally {
+      child.kill();
+      await child.exited;
+    }
   });
 
   it("rejects another conversation's records under the selected filename", async () => {

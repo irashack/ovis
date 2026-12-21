@@ -103,7 +103,7 @@ describe("claudeProcessSession", () => {
       writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), sessionId: cleared }));
       expect(await claudeForegroundSession([claude], home)).toBe(cleared);
       expect(await claudeForegroundSession([], home)).toBeNull();
-      expect(await claudeForegroundSession([claude, { ...claude, pid: process.pid + 1 }], home)).toBeNull();
+      expect(await claudeForegroundSession([claude, { ...claude, pid: process.ppid }], home)).toBeNull();
       expect(await claudeForegroundSession([{ ...claude, name: "bash" }], home)).toBeNull();
     } finally { darwin?.mockRestore(); read.mockRestore(); forgetClaudeSessions(); }
   });
