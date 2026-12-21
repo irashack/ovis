@@ -27,7 +27,7 @@ import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { claudeAttachArgs, isClaudeCliScript, isNodeExecutable } from "./claude-argv.ts";
 import { transcriptContinuation } from "./claude-transcript-owner.ts";
 import { ConversationReadPending, ConversationUnavailable } from "../common/conversation-shared.ts";
-import { absent, AmbiguousClaudeStore, attachClientJob, attachedJobs, claudeProcessRecord, claudeProcessSession, claudeStoreKey, defaultClaudeConfigDir, environSource, isClaudeExecutable, isClaudeProcess, knownClaudeStores, MAX_JOB_STATE_BYTES, openClaudeFile, overrideSource, ownedClaudeFile, processClaudeConfigDir, processDirs, processRead, readSmallFile, recordState, SESSION_ID, type ClaudeSource, type SourceRead } from "./claude-sessions.ts";
+import { absent, AmbiguousClaudeStore, attachClientJob, attachedJobs, claudeProcessRecord, claudeProcessSession, claudeStoreKey, defaultClaudeConfigDir, environSource, foregroundClaudes, isClaudeExecutable, isClaudeProcess, knownClaudeStores, MAX_JOB_STATE_BYTES, openClaudeFile, overrideSource, ownedClaudeFile, processClaudeConfigDir, processDirs, processRead, readSmallFile, recordState, SESSION_ID, type ClaudeSource, type SourceRead } from "./claude-sessions.ts";
 
 const MAX_PROJECT_NAME = 200;
 
@@ -217,7 +217,7 @@ export async function paneClaudeSource(
   platform: string = process.platform,
   table: () => Promise<ProcessRow[]> = recentProcessTable,
 ): Promise<ClaudeSource | null> {
-  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  const claude = await foregroundClaudes(processes, platform);
   if (claude.length === 0) return null;
   if (claude.length > 1) return { state: "ambiguous" };
   const only = claude[0]!;
@@ -527,7 +527,7 @@ export async function claudeRestoredPaste(
   box: string, sent: string, home = userHome(),
 ): Promise<boolean> {
   const shown = /^\[Pastedtext#(\d+)((?:\+\d+lines?)?)\]$/.exec(box.replace(/^❯/, "").replace(/\s+/g, ""));
-  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  const claude = await foregroundClaudes(processes);
   if (shown === null || claude.length !== 1) return false;
   const number = Number(shown[1]) - 1;
   const only = claude[0]!;
@@ -582,7 +582,7 @@ export async function claudeForegroundWaiting(
   processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }[],
   home = userHome(),
 ): Promise<string | null> {
-  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  const claude = await foregroundClaudes(processes);
   if (claude.length !== 1) return null;
   const only = claude[0]!;
   try {
